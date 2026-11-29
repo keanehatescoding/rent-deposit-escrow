@@ -16,6 +16,12 @@ export function getPool(): Pool {
         // hold a pool slot forever; repeated health probes can then exhaust it.
         connectionTimeoutMillis: 5_000,
       });
+    // Idle clients can emit errors (e.g. Postgres restarting). Without a
+    // listener node-postgres rethrows as an unhandled 'error' event and the
+    // process can crash, so log and let the pool evict the dead client.
+    globalForDb.pool.on("error", (err) => {
+      console.error("Idle Postgres client error", err);
+    });
   }
   return globalForDb.pool;
 }
