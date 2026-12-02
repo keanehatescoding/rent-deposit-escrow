@@ -42,7 +42,12 @@ export async function GET() {
     // Leave no open transaction; destroyClient=true also drops this session
     // rather than returning a possibly-poisoned session to the pool.
     try {
-      await client?.query("ROLLBACK");
+      // Bound the rollback too: if ROLLBACK gets no response, don't let
+      // this await pin the request and the pool slot. withDeadline
+      // rejects after DEADLINE_MS; cleanup catch + finally still run.
+      if (client) {
+        await withDeadline(client.query("ROLLBACK"));
+      }
     } catch {
       // ignore: client is being discarded anyway
     }

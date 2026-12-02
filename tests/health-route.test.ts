@@ -64,4 +64,25 @@ describe("GET /api/health", () => {
     expect(release).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledWith(true);
   });
+
+  it("bounds a pending rollback so 503 + release(true) still happen", async () => {
+    query.mockImplementation(async (sql: unknown) => {
+      if (/select 1/i.test(String(sql))) throw new Error("boom");
+      // rollback never receives a response
+      if (/rollback/i.test(String(sql))) return new Promise(() => {});
+      return { rows: [] };
+    });
+
+    // must not hang on ROLLBACK
+    const res = await GET();
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ ok: false });
+
+    expect(sqlStatements()).toContain("rollback");
+
+    // session is discarded; request isn't pinned holding the pool slot
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith(true);
+  });
 });
