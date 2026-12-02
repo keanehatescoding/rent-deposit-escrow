@@ -27,13 +27,25 @@ export async function GET() {
   let destroyClient = false;
   try {
     client = await pool.connect();
-    // connectionTimeoutMillis covers connection setup; the statement timeout
-    // covers execution on this checked-out session.
-    await withDeadline(client.query("SET statement_timeout = 5000"));
+    // connectionTimeoutMillis covers connection setup. Bound server-side
+    // execution for THIS probe only: SET LOCAL applies to the current
+    // transaction and is reverted automatically on COMMIT/ROLLBACK, so the
+    // session returns to the shared pool with its original
+    // statement_timeout instead of a 5s limit persisting for the next caller.
+    await withDeadline(client.query("BEGIN"));
+    await withDeadline(client.query("SET LOCAL statement_timeout = 5000"));
     await withDeadline(client.query("select 1"));
+    await withDeadline(client.query("COMMIT"));
     return Response.json({ ok: true });
   } catch (err) {
     destroyClient = true;
+    // Leave no open transaction; destroyClient=true also drops this session
+    // rather than returning a possibly-poisoned session to the pool.
+    try {
+      await client?.query("ROLLBACK");
+    } catch {
+      // ignore: client is being discarded anyway
+    }
     // Log the cause but keep the response minimal: the platform only needs to
     // know whether the database answered.
     console.error("Health check failed: the database didn't answer", err);

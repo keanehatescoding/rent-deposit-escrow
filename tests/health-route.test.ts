@@ -1,0 +1,67 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const query = vi.fn();
+const release = vi.fn();
+const connect = vi.fn(async () => ({ query, release }));
+
+vi.mock("@/db", () => ({ pool: { connect } }));
+
+const { GET } = await import("../src/app/api/health/route");
+
+function sqlStatements(): string[] {
+  return query.mock.calls.map((c) =>
+    String(c[0]).replace(/\s+/g, " ").trim().toLowerCase(),
+  );
+}
+
+beforeEach(() => {
+  query.mockReset();
+  release.mockReset();
+  connect.mockClear();
+});
+
+describe("GET /api/health", () => {
+  it("bounds the probe with a transaction-local timeout and returns a clean session", async () => {
+    query.mockResolvedValue({ rows: [] });
+
+    const res = await GET();
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+
+    const sqls = sqlStatements();
+
+    // wrapped in a transaction so SET LOCAL is reverted on COMMIT/ROLLBACK
+    expect(sqls).toContain("begin");
+    expect(sqls).toContain("commit");
+    expect(sqls).toContain("select 1");
+
+    // transaction-local timeout, NOT session-level SET that persists on pool
+    expect(sqls.some((s) => s.includes("set local statement_timeout"))).toBe(
+      true,
+    );
+    expect(sqls.some((s) => /\bset\s+statement_timeout\b/.test(s))).toBe(false);
+
+    // success path returns the client to the pool, not destroyed
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith(false);
+  });
+
+  it("destroys the client on failure and rolls back", async () => {
+    query.mockImplementation(async (sql: unknown) => {
+      if (/select 1/i.test(String(sql))) throw new Error("boom");
+      return { rows: [] };
+    });
+
+    const res = await GET();
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ ok: false });
+
+    expect(sqlStatements()).toContain("rollback");
+
+    // possibly-stalled/poisoned session is discarded, not returned to pool
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith(true);
+  });
+});
