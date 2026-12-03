@@ -47,6 +47,22 @@ describe("GET /api/health", () => {
     expect(release).toHaveBeenCalledWith(false);
   });
 
+  it("returns 503 without touching a client when the pool cannot connect", async () => {
+    // The most common production failure: Postgres is unreachable, so
+    // pool.connect() rejects before any client is handed back.
+    connect.mockRejectedValueOnce(new Error("connection refused"));
+
+    const res = await GET();
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ ok: false });
+
+    // No client was acquired, so there is nothing to release and no query
+    // (BEGIN/ROLLBACK) should have been attempted.
+    expect(query).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+  });
+
   it("destroys the client on failure and rolls back", async () => {
     query.mockImplementation(async (sql: unknown) => {
       if (/select 1/i.test(String(sql))) throw new Error("boom");
