@@ -71,10 +71,28 @@ describe("database schema invariants", () => {
     expect(emailIdx).toBeDefined();
     expect(emailIdx?.config.unique).toBe(true);
     // An expression index on lower(email) has no plain column name; a plain
-    // unique index on email would let two users differ only by case.
-    expect(
-      (emailIdx?.config.columns[0] as { name?: string }).name,
-    ).toBeUndefined();
+    // unique index on email would let two users differ only by case. Assert the
+    // expression actually applies lower() to users.email so that swapping it for
+    // a bare-email expression (which would reintroduce case-sensitive
+    // duplicates) fails CI.
+    const expression = emailIdx?.config.columns[0] as {
+      queryChunks?: Array<{ value?: unknown; name?: string; table?: unknown }>;
+    };
+    const chunks = expression.queryChunks ?? [];
+    const rendered = chunks
+      .map((c) =>
+        Array.isArray(c.value)
+          ? c.value.join("")
+          : typeof c.name === "string"
+            ? c.name
+            : "",
+      )
+      .join("");
+    expect(rendered).toContain("lower(email)");
+    // The column wrapped by lower() must be users.email, not some other column.
+    expect(chunks.some((c) => c.name === "email" && c.table === users)).toBe(
+      true,
+    );
   });
 
   it("cascades a tenancy delete to its deposit but restricts deleting a paid-out deposit", () => {
