@@ -1,6 +1,7 @@
 import { relations, sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   date,
   index,
   integer,
@@ -106,6 +107,16 @@ export const tenancies = pgTable(
   (t) => [
     index("tenancies_tenant_idx").on(t.tenantId),
     index("tenancies_property_idx").on(t.propertyId),
+    // Money and notice-period values are never negative; a tenancy cannot end
+    // before it starts. Enforced here because there is no app layer yet to
+    // validate these rows, and the schema is the source of truth (README).
+    check("tenancies_monthly_rent_kes_nonnegative", sql`${t.monthlyRentKes} >= 0`),
+    check("tenancies_deposit_kes_nonnegative", sql`${t.depositKes} >= 0`),
+    check("tenancies_notice_days_nonnegative", sql`${t.noticeDays} >= 0`),
+    check(
+      "tenancies_ends_on_not_before_starts_on",
+      sql`${t.endsOn} is null or ${t.endsOn} >= ${t.startsOn}`,
+    ),
   ],
 );
 
@@ -124,7 +135,11 @@ export const deposits = pgTable(
     heldSince: timestamp("held_since", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [uniqueIndex("deposits_tenancy_idx").on(t.tenancyId)],
+  (t) => [
+    uniqueIndex("deposits_tenancy_idx").on(t.tenancyId),
+    check("deposits_amount_kes_nonnegative", sql`${t.amountKes} >= 0`),
+    check("deposits_accrued_interest_kes_nonnegative", sql`${t.accruedInterestKes} >= 0`),
+  ],
 );
 
 /** M-Pesa or bank transfer in to the escrow. */
@@ -142,7 +157,10 @@ export const depositFundings = pgTable(
     receivedAt: timestamp("received_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [index("deposit_fundings_deposit_idx").on(t.depositId)],
+  (t) => [
+    index("deposit_fundings_deposit_idx").on(t.depositId),
+    check("deposit_fundings_amount_kes_nonnegative", sql`${t.amountKes} >= 0`),
+  ],
 );
 
 /** Pre-move-in and move-out walkthroughs form the evidence base when a dispute arises. */
@@ -181,7 +199,11 @@ export const releaseRequests = pgTable(
     executedAt: timestamp("executed_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [index("release_requests_deposit_idx").on(t.depositId)],
+  (t) => [
+    index("release_requests_deposit_idx").on(t.depositId),
+    check("release_requests_to_tenant_kes_nonnegative", sql`${t.toTenantKes} >= 0`),
+    check("release_requests_to_landlord_kes_nonnegative", sql`${t.toLandlordKes} >= 0`),
+  ],
 );
 
 export const disputes = pgTable(
@@ -201,7 +223,13 @@ export const disputes = pgTable(
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [index("disputes_release_idx").on(t.releaseRequestId)],
+  (t) => [
+    index("disputes_release_idx").on(t.releaseRequestId),
+    // Nullable until a dispute is resolved; a CHECK passes on NULL, so this
+    // only rejects negative adjudicated amounts.
+    check("disputes_final_to_tenant_kes_nonnegative", sql`${t.finalToTenantKes} >= 0`),
+    check("disputes_final_to_landlord_kes_nonnegative", sql`${t.finalToLandlordKes} >= 0`),
+  ],
 );
 
 /** Money going out of escrow — once a release is executed. */
@@ -222,7 +250,10 @@ export const payouts = pgTable(
     paidAt: timestamp("paid_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [index("payouts_deposit_idx").on(t.depositId)],
+  (t) => [
+    index("payouts_deposit_idx").on(t.depositId),
+    check("payouts_amount_kes_nonnegative", sql`${t.amountKes} >= 0`),
+  ],
 );
 
 export const tenancyRelations = relations(tenancies, ({ one, many }) => ({
