@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { getTableConfig } from "drizzle-orm/pg-core";
+import { PgDialect, getTableConfig } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 import {
   deposits,
+  depositFundings,
   depositStatusEnum,
+  disputes,
   disputeStatusEnum,
   partyEnum,
   payouts,
+  releaseRequests,
   tenancies,
   tenancyStatusEnum,
   transferStatusEnum,
@@ -118,5 +122,51 @@ describe("database schema invariants", () => {
 
     expect(propertyFk?.onDelete).toBe("restrict");
     expect(tenantFk?.onDelete).toBe("restrict");
+  });
+
+  // There is no app layer validating rows yet, so these CHECK constraints are
+  // the only thing stopping a negative deposit, payout or rent figure (or a
+  // tenancy that ends before it starts) from being stored. Assert each named
+  // check exists AND renders as `column >= 0`, so swapping it for a weaker
+  // expression (or dropping it) fails CI.
+  const dialect = new PgDialect();
+  function renderedCheck(table: PgTable, name: string): string {
+    const found = getTableConfig(table).checks.find((c) => c.name === name);
+    expect(found, `missing check ${name}`).toBeDefined();
+    const { sql, params } = dialect.sqlToQuery(found!.value);
+    return `${sql} ${JSON.stringify(params)}`;
+  }
+
+  it("rejects negative money amounts on every money column", () => {
+    const expectations: Array<[PgTable, string, string]> = [
+      [tenancies, "tenancies_monthly_rent_kes_nonnegative", "monthly_rent_kes"],
+      [tenancies, "tenancies_deposit_kes_nonnegative", "deposit_kes"],
+      [deposits, "deposits_amount_kes_nonnegative", "amount_kes"],
+      [deposits, "deposits_accrued_interest_kes_nonnegative", "accrued_interest_kes"],
+      [depositFundings, "deposit_fundings_amount_kes_nonnegative", "amount_kes"],
+      [releaseRequests, "release_requests_to_tenant_kes_nonnegative", "to_tenant_kes"],
+      [releaseRequests, "release_requests_to_landlord_kes_nonnegative", "to_landlord_kes"],
+      [disputes, "disputes_final_to_tenant_kes_nonnegative", "final_to_tenant_kes"],
+      [disputes, "disputes_final_to_landlord_kes_nonnegative", "final_to_landlord_kes"],
+      [payouts, "payouts_amount_kes_nonnegative", "amount_kes"],
+    ];
+
+    for (const [table, checkName, column] of expectations) {
+      const rendered = renderedCheck(table, checkName);
+      expect(rendered, checkName).toContain(`"${column}"`);
+      expect(rendered, checkName).toContain(">=");
+      expect(rendered, checkName).toMatch(/0/);
+    }
+  });
+
+  it("rejects a negative notice period and a tenancy ending before it starts", () => {
+    const notice = renderedCheck(tenancies, "tenancies_notice_days_nonnegative");
+    expect(notice).toContain('"notice_days"');
+    expect(notice).toContain(">=");
+
+    const dates = renderedCheck(tenancies, "tenancies_ends_on_not_before_starts_on");
+    expect(dates).toContain('"ends_on"');
+    expect(dates).toContain('"starts_on"');
+    expect(dates).toContain(">=");
   });
 });

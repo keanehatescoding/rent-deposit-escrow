@@ -1,0 +1,12 @@
+ALTER TABLE "deposit_fundings" ADD CONSTRAINT "deposit_fundings_amount_kes_nonnegative" CHECK ("deposit_fundings"."amount_kes" >= 0);--> statement-breakpoint
+ALTER TABLE "deposits" ADD CONSTRAINT "deposits_amount_kes_nonnegative" CHECK ("deposits"."amount_kes" >= 0);--> statement-breakpoint
+ALTER TABLE "deposits" ADD CONSTRAINT "deposits_accrued_interest_kes_nonnegative" CHECK ("deposits"."accrued_interest_kes" >= 0);--> statement-breakpoint
+ALTER TABLE "disputes" ADD CONSTRAINT "disputes_final_to_tenant_kes_nonnegative" CHECK ("disputes"."final_to_tenant_kes" >= 0);--> statement-breakpoint
+ALTER TABLE "disputes" ADD CONSTRAINT "disputes_final_to_landlord_kes_nonnegative" CHECK ("disputes"."final_to_landlord_kes" >= 0);--> statement-breakpoint
+ALTER TABLE "payouts" ADD CONSTRAINT "payouts_amount_kes_nonnegative" CHECK ("payouts"."amount_kes" >= 0);--> statement-breakpoint
+ALTER TABLE "release_requests" ADD CONSTRAINT "release_requests_to_tenant_kes_nonnegative" CHECK ("release_requests"."to_tenant_kes" >= 0);--> statement-breakpoint
+ALTER TABLE "release_requests" ADD CONSTRAINT "release_requests_to_landlord_kes_nonnegative" CHECK ("release_requests"."to_landlord_kes" >= 0);--> statement-breakpoint
+ALTER TABLE "tenancies" ADD CONSTRAINT "tenancies_monthly_rent_kes_nonnegative" CHECK ("tenancies"."monthly_rent_kes" >= 0);--> statement-breakpoint
+ALTER TABLE "tenancies" ADD CONSTRAINT "tenancies_deposit_kes_nonnegative" CHECK ("tenancies"."deposit_kes" >= 0);--> statement-breakpoint
+ALTER TABLE "tenancies" ADD CONSTRAINT "tenancies_notice_days_nonnegative" CHECK ("tenancies"."notice_days" >= 0);--> statement-breakpoint
+ALTER TABLE "tenancies" ADD CONSTRAINT "tenancies_ends_on_not_before_starts_on" CHECK ("tenancies"."ends_on" is null or "tenancies"."ends_on" >= "tenancies"."starts_on");
