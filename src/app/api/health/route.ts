@@ -26,12 +26,19 @@ export async function GET() {
   // success path it is safe to return it to the pool for reuse.
   let destroyClient = false;
   try {
-    client = await pool.connect();
-    // connectionTimeoutMillis covers connection setup. Bound server-side
-    // execution for THIS probe only: SET LOCAL applies to the current
-    // transaction and is reverted automatically on COMMIT/ROLLBACK, so the
-    // session returns to the shared pool with its original
-    // statement_timeout instead of a 5s limit persisting for the next caller.
+    const pendingConnect = pool.connect();
+    client = await withDeadline(pendingConnect).catch((err) => {
+      // Bound the wait for a pool slot / TCP setup too. If the deadline wins,
+      // discard the client if it arrives late so we don't leak a pool slot.
+      void pendingConnect.then((late) => late.release(true)).catch(() => {});
+      throw err;
+    });
+    // connectionTimeoutMillis covers connection setup, but the pool-slot wait
+    // is bounded above by withDeadline. Bound server-side execution for THIS
+    // probe only: SET LOCAL applies to the current transaction and is reverted
+    // automatically on COMMIT/ROLLBACK, so the session returns to the shared
+    // pool with its original statement_timeout instead of a 5s limit persisting
+    // for the next caller.
     await withDeadline(client.query("BEGIN"));
     await withDeadline(client.query("SET LOCAL statement_timeout = 5000"));
     await withDeadline(client.query("select 1"));
