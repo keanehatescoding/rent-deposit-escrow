@@ -63,6 +63,39 @@ describe("GET /api/health", () => {
     expect(release).not.toHaveBeenCalled();
   });
 
+  it("returns 503 and discards a late client when pool.connect() hangs", async () => {
+    let resolveLate:
+      | ((v: { query: typeof query; release: typeof release }) => void)
+      | undefined;
+    connect.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLate = resolve;
+        }),
+    );
+
+    vi.useFakeTimers();
+    try {
+      const pending = GET();
+      await vi.advanceTimersByTimeAsync(6_000);
+      const res = await pending;
+
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ ok: false });
+      expect(query).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+
+      // The client arrives after the deadline: discard it instead of leaking it.
+      resolveLate?.({ query, release });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(release).toHaveBeenCalledWith(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("destroys the client on failure and rolls back", async () => {
     query.mockImplementation(async (sql: unknown) => {
       if (/select 1/i.test(String(sql))) throw new Error("boom");
