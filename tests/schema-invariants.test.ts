@@ -169,4 +169,45 @@ describe("database schema invariants", () => {
     expect(dates).toContain('"starts_on"');
     expect(dates).toContain(">=");
   });
+
+  function indexNamed(table: PgTable, name: string) {
+    const found = getTableConfig(table).indexes.find((i) => i.config.name === name);
+    expect(found, `missing index ${name}`).toBeDefined();
+    return found!.config;
+  }
+  function columnNames(config: { columns: unknown[] }): Array<string | undefined> {
+    return config.columns.map((c) => (c as { name?: string }).name);
+  }
+
+  // Payment providers retry callbacks. A replayed M-Pesa/bank confirmation
+  // must not record the same transfer twice (double-credit in, double-pay out).
+  it("makes a provider transfer reference unique per channel for fundings and payouts", () => {
+    for (const [table, name] of [
+      [depositFundings, "deposit_fundings_channel_external_ref_idx"],
+      [payouts, "payouts_channel_external_ref_idx"],
+    ] as const) {
+      const idx = indexNamed(table, name);
+      expect(idx.unique, name).toBe(true);
+      expect(columnNames(idx), name).toEqual(["channel", "external_ref"]);
+      // Unconditional: a partial index here would let some duplicates through.
+      expect(idx.where, name).toBeUndefined();
+    }
+  });
+
+  it("allows at most one executed release per deposit", () => {
+    const idx = indexNamed(releaseRequests, "release_requests_one_executed_per_deposit_idx");
+    expect(idx.unique).toBe(true);
+    expect(columnNames(idx)).toEqual(["deposit_id"]);
+    expect(idx.where).toBeDefined();
+    const where = dialect.sqlToQuery(idx.where!).sql;
+    expect(where).toContain('"executed_at" is not null');
+  });
+
+  it("requires a resolved dispute to carry the final split and resolution time", () => {
+    const rendered = renderedCheck(disputes, "disputes_resolved_has_final_split");
+    expect(rendered).toContain("'resolved'");
+    for (const column of ["final_to_tenant_kes", "final_to_landlord_kes", "resolved_at"]) {
+      expect(rendered).toContain(`"${column}" is not null`);
+    }
+  });
 });
