@@ -15,6 +15,13 @@
       "when": 1797291803353,
       "tag": "0001_old_frightful_four",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797856172424,
+      "tag": "0002_wealthy_landau",
+      "breakpoints": true
     }
   ]
 }

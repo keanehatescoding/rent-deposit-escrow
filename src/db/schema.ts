@@ -159,6 +159,11 @@ export const depositFundings = pgTable(
   },
   (t) => [
     index("deposit_fundings_deposit_idx").on(t.depositId),
+    // Idempotency: payment providers (M-Pesa, banks) retry callbacks, so the
+    // same transfer can be reported more than once. Without this, a replayed
+    // callback inserts a second funding row and the deposit is credited twice.
+    // NULL refs (not yet confirmed) stay distinct and are unaffected.
+    uniqueIndex("deposit_fundings_channel_external_ref_idx").on(t.channel, t.externalRef),
     check("deposit_fundings_amount_kes_nonnegative", sql`${t.amountKes} >= 0`),
   ],
 );
@@ -201,6 +206,11 @@ export const releaseRequests = pgTable(
   },
   (t) => [
     index("release_requests_deposit_idx").on(t.depositId),
+    // A deposit is released exactly once. Two concurrent "execute release"
+    // calls (or two agreed requests) must not both pay out the same escrow.
+    uniqueIndex("release_requests_one_executed_per_deposit_idx")
+      .on(t.depositId)
+      .where(sql`${t.executedAt} is not null`),
     check("release_requests_to_tenant_kes_nonnegative", sql`${t.toTenantKes} >= 0`),
     check("release_requests_to_landlord_kes_nonnegative", sql`${t.toLandlordKes} >= 0`),
   ],
@@ -229,6 +239,12 @@ export const disputes = pgTable(
     // only rejects negative adjudicated amounts.
     check("disputes_final_to_tenant_kes_nonnegative", sql`${t.finalToTenantKes} >= 0`),
     check("disputes_final_to_landlord_kes_nonnegative", sql`${t.finalToLandlordKes} >= 0`),
+    // A resolved dispute is what authorises the payout split, so it must carry
+    // both adjudicated amounts and when it was resolved.
+    check(
+      "disputes_resolved_has_final_split",
+      sql`${t.status} <> 'resolved' or (${t.finalToTenantKes} is not null and ${t.finalToLandlordKes} is not null and ${t.resolvedAt} is not null)`,
+    ),
   ],
 );
 
@@ -252,6 +268,9 @@ export const payouts = pgTable(
   },
   (t) => [
     index("payouts_deposit_idx").on(t.depositId),
+    // Idempotency for outgoing transfers: a provider reference identifies one
+    // real-world payment, so it can be recorded against at most one payout.
+    uniqueIndex("payouts_channel_external_ref_idx").on(t.channel, t.externalRef),
     check("payouts_amount_kes_nonnegative", sql`${t.amountKes} >= 0`),
   ],
 );
