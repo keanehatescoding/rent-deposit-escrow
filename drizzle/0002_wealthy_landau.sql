@@ -1,0 +1,4 @@
+CREATE UNIQUE INDEX "deposit_fundings_channel_external_ref_idx" ON "deposit_fundings" USING btree ("channel","external_ref");--> statement-breakpoint
+CREATE UNIQUE INDEX "payouts_channel_external_ref_idx" ON "payouts" USING btree ("channel","external_ref");--> statement-breakpoint
+CREATE UNIQUE INDEX "release_requests_one_executed_per_deposit_idx" ON "release_requests" USING btree ("deposit_id") WHERE "release_requests"."executed_at" is not null;--> statement-breakpoint
+ALTER TABLE "disputes" ADD CONSTRAINT "disputes_resolved_has_final_split" CHECK ("disputes"."status" <> 'resolved' or ("disputes"."final_to_tenant_kes" is not null and "disputes"."final_to_landlord_kes" is not null and "disputes"."resolved_at" is not null));

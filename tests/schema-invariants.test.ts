@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { PgDialect, getTableConfig } from "drizzle-orm/pg-core";
 import type { PgTable } from "drizzle-orm/pg-core";
@@ -168,5 +169,47 @@ describe("database schema invariants", () => {
     expect(dates).toContain('"ends_on"');
     expect(dates).toContain('"starts_on"');
     expect(dates).toContain(">=");
+  });
+
+  function indexNamed(table: PgTable, name: string) {
+    const found = getTableConfig(table).indexes.find((i) => i.config.name === name);
+    expect(found, `missing index ${name}`).toBeDefined();
+    return found!.config;
+  }
+  function columnNames(config: { columns: unknown[] }): Array<string | undefined> {
+    return config.columns.map((c) => (c as { name?: string }).name);
+  }
+
+  // Payment providers retry callbacks. A replayed M-Pesa/bank confirmation
+  // must not record the same transfer twice (double-credit in, double-pay out).
+  it("makes a provider transfer reference unique per channel for fundings and payouts", () => {
+    for (const [table, name] of [
+      [depositFundings, "deposit_fundings_channel_external_ref_idx"],
+      [payouts, "payouts_channel_external_ref_idx"],
+    ] as const) {
+      const idx = indexNamed(table, name);
+      expect(idx.unique, name).toBe(true);
+      expect(columnNames(idx), name).toEqual(["channel", "external_ref"]);
+      // Unconditional: a partial index here would let some duplicates through.
+      expect(idx.where, name).toBeUndefined();
+    }
+  });
+
+  it("allows at most one executed release per deposit", () => {
+    const idx = indexNamed(releaseRequests, "release_requests_one_executed_per_deposit_idx");
+    expect(idx.unique).toBe(true);
+    expect(columnNames(idx)).toEqual(["deposit_id"]);
+    expect(idx.where).toBeDefined();
+    const where = dialect.sqlToQuery(idx.where!).sql;
+    const expected = dialect.sqlToQuery(sql`${releaseRequests.executedAt} is not null`).sql;
+    expect(where).toBe(expected);
+  });
+
+  it("requires a resolved dispute to carry the final split and resolution time", () => {
+    const rendered = renderedCheck(disputes, "disputes_resolved_has_final_split");
+    const expected = dialect.sqlToQuery(
+      sql`${disputes.status} <> 'resolved' or (${disputes.finalToTenantKes} is not null and ${disputes.finalToLandlordKes} is not null and ${disputes.resolvedAt} is not null)`,
+    ).sql;
+    expect(rendered).toBe(`${expected} []`);
   });
 });
