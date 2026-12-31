@@ -134,4 +134,26 @@ describe("GET /api/health", () => {
     expect(release).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledWith(true);
   });
+
+  it("returns 503 and discards the client when COMMIT fails", async () => {
+    query.mockImplementation(async (sql: unknown) => {
+      if (/^commit$/i.test(String(sql).trim())) throw new Error("commit failed");
+      return { rows: [] };
+    });
+
+    const res = await GET();
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ ok: false });
+
+    const sqls = sqlStatements();
+    // The probe ran inside a transaction before the commit failed.
+    expect(sqls).toContain("begin");
+    expect(sqls).toContain("select 1");
+    expect(sqls).toContain("rollback");
+
+    // A failed commit can leave the session in a bad state; discard it.
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith(true);
+  });
 });
