@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { PgDialect, getTableConfig } from "drizzle-orm/pg-core";
 import type { PgTable } from "drizzle-orm/pg-core";
@@ -200,14 +201,15 @@ describe("database schema invariants", () => {
     expect(columnNames(idx)).toEqual(["deposit_id"]);
     expect(idx.where).toBeDefined();
     const where = dialect.sqlToQuery(idx.where!).sql;
-    expect(where).toContain('"executed_at" is not null');
+    const expected = dialect.sqlToQuery(sql`${releaseRequests.executedAt} is not null`).sql;
+    expect(where).toBe(expected);
   });
 
   it("requires a resolved dispute to carry the final split and resolution time", () => {
     const rendered = renderedCheck(disputes, "disputes_resolved_has_final_split");
-    expect(rendered).toContain("'resolved'");
-    for (const column of ["final_to_tenant_kes", "final_to_landlord_kes", "resolved_at"]) {
-      expect(rendered).toContain(`"${column}" is not null`);
-    }
+    const expected = dialect.sqlToQuery(
+      sql`${disputes.status} <> 'resolved' or (${disputes.finalToTenantKes} is not null and ${disputes.finalToLandlordKes} is not null and ${disputes.resolvedAt} is not null)`,
+    ).sql;
+    expect(rendered).toBe(`${expected} []`);
   });
 });
